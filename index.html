@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MatchDay Live</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            background-color: #0f172a;
+            background-image: 
+                radial-gradient(at 0% 0%, hsla(253,16%,7%,1) 0, transparent 50%), 
+                radial-gradient(at 50% 0%, hsla(225,39%,30%,1) 0, transparent 50%), 
+                radial-gradient(at 100% 0%, hsla(339,49%,30%,1) 0, transparent 50%);
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            min-height: 100vh;
+            color: white;
+        }
+        .glass {
+            background: rgba(255, 255, 255, 0.05);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+        .card-hover:hover {
+            background: rgba(255, 255, 255, 0.1);
+            transform: translateY(-2px);
+            box-shadow: 0 10px 20px -5px rgba(0, 0, 0, 0.3);
+        }
+        .loader {
+            border: 3px solid rgba(255,255,255,0.1);
+            border-left-color: #22d3ee;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body class="p-6 md:p-10">
+
+    <div class="max-w-6xl mx-auto">
+        <header class="flex flex-col md:flex-row justify-between items-start md:items-center mb-10 gap-4">
+            <div>
+                <h1 class="text-4xl md:text-5xl font-black italic bg-clip-text text-transparent bg-gradient-to-r from-cyan-400 to-purple-500">
+                    MATCHDAY
+                </h1>
+                <p class="text-slate-400 mt-1">Live Center • Top 5 Leagues</p>
+            </div>
+            
+            <div class="glass px-4 py-2 rounded-full flex items-center gap-2">
+                <span class="relative flex h-3 w-3">
+                  <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75"></span>
+                  <span class="relative inline-flex rounded-full h-3 w-3 bg-green-500"></span>
+                </span>
+                <span id="current-date" class="text-sm font-bold uppercase tracking-wider text-slate-200"></span>
+            </div>
+        </header>
+
+        <div id="league-filters" class="flex flex-wrap gap-2 mb-8"></div>
+
+        <div id="error-message" class="hidden glass border-red-500/50 bg-red-500/10 p-4 rounded-xl mb-6 text-red-200 text-center"></div>
+
+        <div id="loading" class="flex justify-center items-center py-20">
+            <div class="loader"></div>
+        </div>
+
+        <div id="matches-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 hidden"></div>
+    </div>
+
+    <script>
+        const API_KEY = 'a44698fe6f277724558bcc8124d13634';
+        
+        const LEAGUES = {
+            'PL': { name: '🇬🇧 Premier League', color: 'text-purple-400' },
+            'PD': { name: '🇪🇸 La Liga', color: 'text-orange-400' },
+            'SA': { name: '🇮🇹 Serie A', color: 'text-blue-400' },
+            'BL1': { name: '🇩🇪 Bundesliga', color: 'text-red-400' },
+            'FL1': { name: '🇫🇷 Ligue 1', color: 'text-yellow-400' }
+        };
+
+        const grid = document.getElementById('matches-grid');
+        const loader = document.getElementById('loading');
+        const errorMsg = document.getElementById('error-message');
+        const dateSpan = document.getElementById('current-date');
+        const filterContainer = document.getElementById('league-filters');
+
+        const now = new Date();
+        const dateOptions = { weekday: 'long', month: 'long', day: 'numeric' };
+        if(dateSpan) dateSpan.textContent = now.toLocaleDateString('ru-RU', dateOptions);
+
+        function initFilters() {
+            if(!filterContainer) return;
+            const createBtn = (text, code) => {
+                const btn = document.createElement('button');
+                btn.className = `glass px-5 py-2 rounded-lg text-sm font-bold transition duration-300 hover:bg-white/10 ${code === 'ALL' ? 'bg-white/10 text-cyan-400 border-cyan-500/50' : 'text-slate-400'}`;
+                btn.textContent = text;
+                btn.onclick = () => filterGrid(code, btn);
+                return btn;
+            };
+
+            filterContainer.appendChild(createBtn('ВСЕ МАТЧИ', 'ALL'));
+            Object.keys(LEAGUES).forEach(code => {
+                filterContainer.appendChild(createBtn(LEAGUES[code].name, code));
+            });
+        }
+
+        async function fetchLiveMatches() {
+            if(loader) loader.style.display = 'flex';
+            if(errorMsg) errorMsg.classList.add('hidden');
+            if(grid) grid.classList.add('hidden');
+
+            const dateStr = now.toISOString().split('T')[0];
+            const url = `https://api.football-data.org/v4/matches?dateFrom=${dateStr}&dateTo=${dateStr}`;
+
+            try {
+                const res = await fetch(url, {
+                    headers: { 'X-Auth-Token': API_KEY }
+                });
+
+                if (res.status === 429) throw new Error("Лимит запросов API (10/мин). Подождите.");
+                if (!res.ok) throw new Error(`Ошибка API: ${res.status}`);
+
+                const data = await res.json();
+                
+                // Берем только данные из API
+                let matches = data.matches
+                    .filter(m => LEAGUES[m.competition.code])
+                    .map(m => {
+                        let status = 'SCHEDULED';
+                        if (['IN_PLAY', 'PAUSED'].includes(m.status)) status = 'LIVE';
+                        else if (m.status === 'FINISHED') status = 'FINISHED';
+
+                        let score = '- : -';
+                        if (status !== 'SCHEDULED' && m.score.fullTime) {
+                            score = `${m.score.fullTime.home ?? 0} : ${m.score.fullTime.away ?? 0}`;
+                        }
+
+                        return {
+                            league: m.competition.code,
+                            home: m.homeTeam.name,
+                            away: m.awayTeam.name,
+                            time: new Date(m.utcDate).toLocaleTimeString('ru-RU', {hour:'2-digit', minute:'2-digit'}),
+                            status: status,
+                            score: score
+                        };
+                    });
+
+                renderMatches(matches);
+
+            } catch (err) {
+                console.error("Ошибка:", err);
+                let userMessage = err.message;
+                if (err.message.includes('fetch')) {
+                    userMessage = "Ошибка сети или CORS. Запустите через Live Server.";
+                }
+                
+                if(errorMsg) {
+                    errorMsg.innerHTML = `⚠️ ${userMessage}`;
+                    errorMsg.classList.remove('hidden');
+                }
+                if(loader) loader.style.display = 'none';
+            }
+        }
+
+        function renderMatches(matches) {
+            if(loader) loader.style.display = 'none';
+            if(!grid) return;
+            grid.innerHTML = '';
+
+            if (matches.length === 0) {
+                grid.innerHTML = '<div class="col-span-full text-center text-slate-500 py-10 font-medium italic">Матчей выбранных лиг на сегодня не найдено</div>';
+                grid.classList.remove('hidden');
+                return;
+            }
+
+            matches.forEach(m => {
+                const leagueInfo = LEAGUES[m.league];
+                let statusBadge = '';
+                let borderColor = 'border-white/5';
+
+                if (m.status === 'LIVE') {
+                    statusBadge = `<span class="bg-red-500 text-white text-[10px] font-bold px-2 py-0.5 rounded animate-pulse">LIVE ${m.score}</span>`;
+                    borderColor = 'border-red-500/50';
+                } else if (m.status === 'FINISHED') {
+                    statusBadge = `<span class="bg-slate-700 text-slate-300 text-[10px] font-bold px-2 py-0.5 rounded">FT ${m.score}</span>`;
+                } else {
+                    statusBadge = `<span class="bg-cyan-900/40 text-cyan-300 text-[10px] font-bold px-2 py-0.5 rounded">${m.time}</span>`;
+                }
+
+                const card = document.createElement('div');
+                card.className = `glass p-6 rounded-2xl card-hover transition duration-300 border ${borderColor} match-card`;
+                card.dataset.league = m.league;
+
+                const [hScore, aScore] = m.score.split(' : ');
+
+                card.innerHTML = `
+                    <div class="flex justify-between items-center mb-4 opacity-80">
+                        <span class="text-xs font-bold uppercase tracking-wider ${leagueInfo.color}">${leagueInfo.name}</span>
+                        ${statusBadge}
+                    </div>
+                    <div class="flex flex-col gap-3">
+                        <div class="flex justify-between items-center">
+                            <span class="text-lg font-medium text-slate-100">${m.home}</span>
+                            <span class="text-lg font-bold text-white">${hScore}</span>
+                        </div>
+                        <div class="flex justify-between items-center">
+                            <span class="text-lg font-medium text-slate-100">${m.away}</span>
+                            <span class="text-lg font-bold text-white">${aScore}</span>
+                        </div>
+                    </div>
+                `;
+                grid.appendChild(card);
+            });
+            grid.classList.remove('hidden');
+        }
+
+        function filterGrid(code, btn) {
+            document.querySelectorAll('#league-filters button').forEach(b => {
+                b.classList.remove('bg-white/10', 'text-cyan-400', 'border-cyan-500/50');
+                b.classList.add('text-slate-400');
+            });
+            btn.classList.remove('text-slate-400');
+            btn.classList.add('bg-white/10', 'text-cyan-400', 'border-cyan-500/50');
+
+            document.querySelectorAll('.match-card').forEach(c => {
+                c.style.display = (code === 'ALL' || c.dataset.league === code) ? 'block' : 'none';
+            });
+        }
+
+        initFilters();
+        fetchLiveMatches();
+    </script>
+</body>
+</html>
